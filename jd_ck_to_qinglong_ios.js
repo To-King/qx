@@ -41,14 +41,14 @@ if (typeof $prefs !== "undefined") {
 if (typeof $environment !== "undefined" && $environment && $environment.variables) {
   const ev = $environment.variables;
   const gv = (...ks) => { for (const k of ks) { if (ev[k]) return String(ev[k]).trim(); } return ""; };
-  if (gv("panel_url","jd_panel_url","ql_url","jd_ql_url")) PANEL_URL = gv("panel_url","jd_panel_url","ql_url","jd_ql_url");
-  if (gv("app_key","jd_app_key","client_id","jd_client_id")) APP_KEY = gv("app_key","jd_app_key","client_id","jd_client_id");
-  if (gv("app_secret","jd_app_secret","client_secret","jd_client_secret")) APP_SECRET = gv("app_secret","jd_app_secret","client_secret","jd_client_secret");
-  if (typeof TG_TOKEN !== "undefined" && gv("tg_token","jd_tg_token")) TG_TOKEN = gv("tg_token","jd_tg_token");
-  if (typeof TG_CHAT !== "undefined" && gv("tg_chat","jd_tg_chat")) TG_CHAT = gv("tg_chat","jd_tg_chat");
-  if (typeof PUSHPLUS_TOKEN !== "undefined" && gv("pushplus_token","jd_pushplus_token")) PUSHPLUS_TOKEN = gv("pushplus_token","jd_pushplus_token");
-  if (typeof PUSHPLUS_CHANNEL !== "undefined" && gv("pushplus_channel","jd_pushplus_channel")) PUSHPLUS_CHANNEL = gv("pushplus_channel","jd_pushplus_channel");
-  if (typeof WEBHOOK_URL !== "undefined" && gv("webhook_url","jd_webhook_url")) WEBHOOK_URL = gv("webhook_url","jd_webhook_url");
+  if (gv("panel_url", "jd_panel_url", "ql_url", "jd_ql_url")) PANEL_URL = gv("panel_url", "jd_panel_url", "ql_url", "jd_ql_url");
+  if (gv("app_key", "jd_app_key", "client_id", "jd_client_id")) APP_KEY = gv("app_key", "jd_app_key", "client_id", "jd_client_id");
+  if (gv("app_secret", "jd_app_secret", "client_secret", "jd_client_secret")) APP_SECRET = gv("app_secret", "jd_app_secret", "client_secret", "jd_client_secret");
+  if (typeof TG_TOKEN !== "undefined" && gv("tg_token", "jd_tg_token")) TG_TOKEN = gv("tg_token", "jd_tg_token");
+  if (typeof TG_CHAT !== "undefined" && gv("tg_chat", "jd_tg_chat")) TG_CHAT = gv("tg_chat", "jd_tg_chat");
+  if (typeof PUSHPLUS_TOKEN !== "undefined" && gv("pushplus_token", "jd_pushplus_token")) PUSHPLUS_TOKEN = gv("pushplus_token", "jd_pushplus_token");
+  if (typeof PUSHPLUS_CHANNEL !== "undefined" && gv("pushplus_channel", "jd_pushplus_channel")) PUSHPLUS_CHANNEL = gv("pushplus_channel", "jd_pushplus_channel");
+  if (typeof WEBHOOK_URL !== "undefined" && gv("webhook_url", "jd_webhook_url")) WEBHOOK_URL = gv("webhook_url", "jd_webhook_url");
 }
 
 // 小火箭更新模块会覆盖 argument 里的面板信息：把填好的配置备份到持久存储，
@@ -77,7 +77,7 @@ try {
       if (typeof WEBHOOK_URL !== "undefined" && saved.webhook_url) WEBHOOK_URL = saved.webhook_url;
     }
   }
-} catch (e) {}
+} catch (e) { }
 
 const STORE_KEY = "jd_full_last_upload_v3";
 const COOLDOWN_MS = 6 * 60 * 60 * 1000;
@@ -172,20 +172,40 @@ function headerGet(headers, name) {
 
 function bodyField(body, name) {
   if (!body || typeof body !== "string") return "";
-  // 表单格式 name=value& 或 JSON "name":"value"
-  let m = body.match(new RegExp("(?:^|[&?])" + name + "=([^&]+)"));
-  if (m) {
-    try { return decodeURIComponent(m[1]); } catch (e) { return m[1]; }
+  // 表单格式 name=value& 或 JSON "name":"value"；兼容整段 URL 编码
+  const sources = [body];
+  try {
+    const decoded = decodeURIComponent(body);
+    if (decoded !== body) sources.push(decoded);
+  } catch (e) { }
+  for (const source of sources) {
+    const text = source.replace(/\\"/g, '"').replace(/\\'/g, "'");
+    let m = text.match(new RegExp("(?:^|[&?])" + name + "=([^&]+)"));
+    if (m) {
+      try { return decodeURIComponent(m[1]); } catch (e) { return m[1]; }
+    }
+    m = text.match(new RegExp('"' + name + '"\\s*:\\s*"([^"]+)"'));
+    if (m) return m[1];
   }
-  m = body.match(new RegExp('"' + name + '"\\s*:\\s*"([^"]+)"'));
-  if (m) return m[1];
   return "";
+}
+
+function bodyJson(body) {
+  const candidates = [bodyField(body, "body"), body];
+  for (const raw of candidates) {
+    if (!raw) continue;
+    try {
+      const obj = JSON.parse(raw);
+      if (obj && typeof obj === "object") return obj;
+    } catch (e) { }
+  }
+  return {};
 }
 
 // 设备信息必须是明文：密文（长串 base64/十六进制、无空格无字母组合）直接丢弃
 function isPlainDevice(s) {
   if (!s || s.length > 40) return false;
-  if (!/^[A-Za-z0-9][A-Za-z0-9 ._\-]*$/.test(s)) return false;
+  if (!/^[A-Za-z0-9][A-Za-z0-9 .,_\-]*$/.test(s)) return false;
   if (/^[A-Fa-f0-9]{24,}$/.test(s)) return false;
   if (/^[A-Za-z0-9+/=]{24,}$/.test(s) && !s.includes(" ")) return false;
   return /[A-Za-z]/.test(s);
@@ -212,7 +232,7 @@ function normalizeUuid(uuid, seed) {
 
 function extractAll(headers, body, url) {
   let hay = (body || "") + "&" + (url || "");
-  try { hay = decodeURIComponent(hay); } catch (e) {}
+  try { hay = decodeURIComponent(hay); } catch (e) { }
   const cookie = headerGet(headers, "Cookie");
   const mKey = cookie.match(/pt_key=([^;\s]+)/);
   const mPin = cookie.match(/pt_pin=([^;\s]+)/);
@@ -223,22 +243,23 @@ function extractAll(headers, body, url) {
   // 只认京东 App 的请求：微信小程序/H5 的 UA 是 Mozilla...MicroMessenger，
   // 它的 pt_key 不是 App 登录态，上传会覆盖面板里有效的 App CK
   if (!ua.startsWith("jdapp;")) return null;
+  const reqBody = bodyJson(body);
   const fields = {
     pt_key: mKey[1].replace(/[,;]+$/, ""),
     pt_pin: mPin[1].replace(/[,;]+$/, ""),
     "User-Agent": ua,
-    uuid: headerGet(headers, "uuid") || bodyField(body, "uuid"),
-    "x-api-eid-token": headerGet(headers, "x-api-eid-token") || bodyField(body, "eid"),
-    "wg-sdk-token": headerGet(headers, "wg-sdk-token"),
-    d_brand: bodyField(body, "d_brand"),
-    d_model: bodyField(body, "d_model"),
-    osVersion: bodyField(body, "osVersion"),
-    build: bodyField(body, "build"),
-    clientVersion: bodyField(body, "clientVersion"),
-    partner: bodyField(body, "partner"),
-    area: bodyField(hay, "area"),
-    lng: bodyField(hay, "lng") || bodyField(hay, "longitude"),
-    lat: bodyField(hay, "lat") || bodyField(hay, "latitude"),
+    uuid: headerGet(headers, "uuid") || bodyField(body, "uuid") || String(reqBody.uuid || ""),
+    "x-api-eid-token": headerGet(headers, "x-api-eid-token") || bodyField(body, "x-api-eid-token") || bodyField(body, "eid") || String(reqBody["x-api-eid-token"] || reqBody.eid || ""),
+    "wg-sdk-token": headerGet(headers, "wg-sdk-token") || bodyField(body, "wg-sdk-token") || String(reqBody["wg-sdk-token"] || ""),
+    d_brand: bodyField(body, "d_brand") || bodyField(hay, "d_brand") || String(reqBody.d_brand || ""),
+    d_model: bodyField(body, "d_model") || bodyField(hay, "d_model") || String(reqBody.d_model || reqBody.model || ""),
+    osVersion: bodyField(body, "osVersion") || String(reqBody.osVersion || reqBody.os || ""),
+    build: bodyField(body, "build") || String(reqBody.build || ""),
+    clientVersion: bodyField(body, "clientVersion") || String(reqBody.clientVersion || ""),
+    partner: bodyField(body, "partner") || String(reqBody.partner || ""),
+    area: bodyField(hay, "area") || String(reqBody.area || ""),
+    lng: bodyField(hay, "lng") || bodyField(hay, "longitude") || String(reqBody.lng || reqBody.longitude || ""),
+    lat: bodyField(hay, "lat") || bodyField(hay, "latitude") || String(reqBody.lat || reqBody.latitude || ""),
     unionId: bodyField(body, "unionId") || bodyField(hay, "unionId"),
   };
   // area/lng/lat 兜底：从请求体/URL 里按格式直接匹配
@@ -256,11 +277,11 @@ function extractAll(headers, body, url) {
   }
   // eid/wg token 兜底：从请求体/URL 里按格式直接匹配
   if (!/^jdd/.test(fields["x-api-eid-token"] || "")) {
-    const m = hay.match(/\b(jdd\d{2}[A-Za-z0-9_\-]{90,390})\b/);
+    const m = hay.match(/\b(jdd\d{2}[A-Za-z0-9_\-]{40,390})\b/);
     if (m && !m[1].startsWith("jdd01")) fields["x-api-eid-token"] = m[1];
   }
   if (!/^jdd01/.test(fields["wg-sdk-token"] || "")) {
-    const m = hay.match(/\b(jdd01[A-Za-z0-9_\-]{95,})\b/);
+    const m = hay.match(/\b(jdd01[A-Za-z0-9_\-]{40,})\b/);
     if (m) fields["wg-sdk-token"] = m[1];
   }
   if (!fields.unionId) {
@@ -278,7 +299,10 @@ function extractAll(headers, body, url) {
         if (!fields.area) fields.area = obj.gps_area || obj.un_area || obj.lbsArea || obj.area || "";
         if (!fields.lng && obj.lng) fields.lng = String(obj.lng);
         if (!fields.lat && obj.lat) fields.lat = String(obj.lat);
-      } catch (e) {}
+        if (!fields.d_brand) fields.d_brand = obj.d_brand || "";
+        if (!fields.d_model) fields.d_model = obj.d_model || obj.model || "";
+        if (!fields.osVersion) fields.osVersion = obj.osVersion || obj.os || "";
+      } catch (e) { }
     }
   }
   // d_brand/d_model 只要明文，密文丢弃后尝试从 UA / partner 补
@@ -324,11 +348,11 @@ async function main() {
     // 京东小哥小程序后端 qiwei-front.jdl.com 的 signIn/join 请求没 pt_pin，
     // 只抓 unionId 缓存，30 分钟内打开京东 App 时合并写 KDXG_UNIONID
     let hay = body + "&" + ($request.url || "");
-    try { hay = decodeURIComponent(hay); } catch (e) {}
+    try { hay = decodeURIComponent(hay); } catch (e) { }
     const m = hay.match(/(?:^|[^A-Za-z])unionId\\?"?\s*[:=]\s*\\?"?([A-Za-z0-9_\-]{10,64})/);
     if (m) {
       let prev = {};
-      try { prev = JSON.parse(storeRead("jd_pending_unionid") || "{}"); } catch (e) {}
+      try { prev = JSON.parse(storeRead("jd_pending_unionid") || "{}"); } catch (e) { }
       if (prev.value !== m[1]) {
         storeWrite("jd_pending_unionid", JSON.stringify({ value: m[1], time: Date.now() }));
         notify("📦 unionId 已抓到", "💡 说明：已缓存，请在 30 分钟内打开京东 App，自动写入 KDXG_UNIONID\n🕐 时间：" + nowText());
@@ -340,7 +364,7 @@ async function main() {
     const pending = JSON.parse(storeRead("jd_pending_unionid") || "{}");
     if (!f.unionId && pending.value && Date.now() - (pending.time || 0) < 30 * 60 * 1000) f.unionId = pending.value;
     if (f.unionId) storeWrite("jd_pending_unionid", "{}");
-  } catch (e) {}
+  } catch (e) { }
 
   // 跨请求合并字段：单个请求常缺 eid/wg/area/lng/lat，
   // 用同账号之前抓到的字段补齐，拼成标准全参数串
@@ -355,11 +379,11 @@ async function main() {
     }
     // uuid 优先保留 32 位十六进制格式
     if (cached.uuid && /^[0-9a-fA-F]{32}$/.test(cached.uuid) &&
-        !/^[0-9a-fA-F]{32}$/.test(f.uuid || "")) {
+      !/^[0-9a-fA-F]{32}$/.test(f.uuid || "")) {
       f.uuid = cached.uuid;
     }
     storeWrite(cacheKey, JSON.stringify(f));
-  } catch (e) {}
+  } catch (e) { }
 
   if (PANEL_URL.includes("你的面板") || APP_KEY.includes("在这里填")) {
     const nowCfg = Date.now();
@@ -396,7 +420,8 @@ async function main() {
     // 同账号去重：pt_key 没变就不重复上传（UA 里的 ep 时间戳、经纬度
     // 每次都变，不能因此反复更新面板、生成多条 CK）
     const sameAccount = canonicalPin(last.pt_pin || "") === pin && last.pt_key === f.pt_key;
-    const improved = ["d_model=", "d_brand=", "uuid=", "x-api-eid-token=", "wg-sdk-token="].some((k) => value.includes(k) && !(last.value || "").includes(k));
+    const improved = ["d_model", "d_brand", "uuid", "x-api-eid-token", "wg-sdk-token", "osVersion", "area", "lng", "lat"]
+      .some((k) => f[k] && !(last.value || "").includes(k + "="));
     if ((last.value === value || sameAccount) && !improved && !(f.unionId && !(last.value || "").includes("unionId=")) && now - (last.time || 0) < COOLDOWN_MS) {
       if (now - (last.notifyTime || 0) > 10 * 60 * 1000) {
         storeWrite(storeKey, JSON.stringify({ value: last.value || value, pt_pin: f.pt_pin, pt_key: f.pt_key, time: last.time, notifyTime: now }));
@@ -404,7 +429,7 @@ async function main() {
       }
       return;
     }
-  } catch (e) {}
+  } catch (e) { }
 
   // 并发锁：京东一次发很多请求，多个脚本实例同时上传正是重复 CK 的来源。
   // 第一个实例先占锁（同步写、还没发任何请求），20 秒内的其他实例直接跳过。
@@ -433,9 +458,9 @@ async function main() {
       JSON.stringify({ id: keep.id, name: "JD_COOKIE", value: value, remarks: remarks }));
     if (putResp.status >= 200 && putResp.status < 300) {
       handled = true;
-      try { await httpReq("PUT", base + "/open/envs/enable", auth, JSON.stringify([keep.id])); } catch (e) {}
+      try { await httpReq("PUT", base + "/open/envs/enable", auth, JSON.stringify([keep.id])); } catch (e) { }
       for (const dup of mine.slice(1)) {
-        try { await httpReq("DELETE", base + "/open/envs", auth, JSON.stringify([dup.id])); } catch (e) {}
+        try { await httpReq("DELETE", base + "/open/envs", auth, JSON.stringify([dup.id])); } catch (e) { }
       }
     }
   }
@@ -448,7 +473,7 @@ async function main() {
       const found = (JSON.parse(again.body).data || [])
         .find((e) => e.name === "JD_COOKIE" && canonicalPin(e.remarks || "") === pin);
       if (found) await httpReq("PUT", base + "/open/envs/enable", auth, JSON.stringify([found.id]));
-    } catch (e) {}
+    } catch (e) { }
   }
 
 
@@ -469,15 +494,15 @@ async function main() {
       if (kRows.length) {
         await httpReq("PUT", base + "/open/envs", auth,
           JSON.stringify({ id: kRows[0].id, name: "KDXG_UNIONID", value: kValue, remarks: "多账号" }));
-        try { await httpReq("PUT", base + "/open/envs/enable", auth, JSON.stringify([kRows[0].id])); } catch (e) {}
+        try { await httpReq("PUT", base + "/open/envs/enable", auth, JSON.stringify([kRows[0].id])); } catch (e) { }
         for (const dup of kRows.slice(1)) {
-          try { await httpReq("DELETE", base + "/open/envs", auth, JSON.stringify([dup.id])); } catch (e) {}
+          try { await httpReq("DELETE", base + "/open/envs", auth, JSON.stringify([dup.id])); } catch (e) { }
         }
       } else {
         await httpReq("POST", base + "/open/envs", auth,
           JSON.stringify([{ name: "KDXG_UNIONID", value: kValue, remarks: "多账号" }]));
       }
-    } catch (e) {}
+    } catch (e) { }
   }
 
   storeWrite(storeKey, JSON.stringify({ value: value, pt_pin: f.pt_pin, pt_key: f.pt_key, time: now, notifyTime: now }));
@@ -489,6 +514,6 @@ main()
     notify("❌ 京东 CK 上传失败", "👤 账号：" + (CURRENT_PIN || "未知账号") + "\n⚠️ 原因：" + String(e && e.message ? e.message : e) + "\n🕐 时间：" + nowText());
   })
   .finally(async () => {
-    try { await Promise.all(PUSH_PENDING); } catch (e) {}
+    try { await Promise.all(PUSH_PENDING); } catch (e) { }
     $done({});
   });
